@@ -386,7 +386,7 @@ impl LineWrapper {
                     last_candidate_ix = ix;
                     last_candidate_width = width;
                 }
-            } else if c != ' ' && first_non_whitespace_ix.is_some() {
+            } else if c != ' ' && !Self::closes(c, prev_c) && first_non_whitespace_ix.is_some() {
                 last_candidate_ix = ix;
                 last_candidate_width = width;
             }
@@ -454,7 +454,7 @@ impl LineWrapper {
     /// A mark no line starts with after `prev` (UAX 14's CL, CP, EX and a closing QU): `)` `]` `}` `!` `?` `”` `»`
     /// `…`, and `"` right after a non-space (it closes); a line breaks before the word the mark ends instead
     /// (enchime-apps Etude: `world!` then `”` alone on the next line).
-    fn closes(c: char, prev: char) -> bool {
+    pub(crate) fn closes(c: char, prev: char) -> bool {
         matches!(c, ')' | ']' | '}' | '!' | '?' | '”' | '»' | '…' | '›')
             || (c == '"' && prev != ' ' && prev != '\0')
     }

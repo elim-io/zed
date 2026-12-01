@@ -170,7 +170,11 @@ impl LineLayout {
                     last_candidate_x = x;
                 }
             } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
+                // never before a closing mark (LineWrapper::closes, UAX 14)
+                if ch != ' '
+                    && !LineWrapper::closes(ch, prev_ch)
+                    && first_non_whitespace_ix.is_some()
+                {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }
@@ -991,6 +995,18 @@ mod tests {
             .iter()
             .map(|g| f32::from(g.position.x))
             .collect()
+    }
+
+    /// The layout's own wrap (what a text element paints) keeps a closing mark on its word's line: "aa (bb)" at 8 a
+    /// glyph in 60 breaks before "(", never between "bb" and ")".
+    #[test]
+    fn a_closing_mark_stays_on_its_word_s_line() {
+        let text = "aa (bb) c";
+        let glyphs = (0..text.len()).map(|i| glyph_at(8. * i as f32, i)).collect();
+        let mut layout = make_layout(glyphs);
+        layout.width = px(8. * text.len() as f32);
+        let wraps = layout.compute_wrap_boundaries(text, px(50.), None);
+        assert_eq!(wraps[0].glyph_ix, 3, "{wraps:?}");
     }
 
     #[test]
