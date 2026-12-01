@@ -2809,8 +2809,9 @@ impl Window {
     ///
     /// Benchmarks drive drawing synchronously rather than through a platform
     /// frame-request loop, so they call this after each measured update to
-    /// submit the frame like production presentation would.
-    #[cfg(feature = "bench")]
+    /// submit the frame like production presentation would. An app calls it to
+    /// put a frame it drew on screen before slow work on the main thread (Echo's
+    /// pill before the microphone opens; enchime-apps ELIM-1036).
     pub fn present_if_needed(&mut self) {
         if self.needs_present.get() {
             self.present();
