@@ -9,6 +9,7 @@ mod display;
 mod display_link;
 mod events;
 mod frame_pace;
+mod key_frame;
 mod keyboard;
 mod pasteboard;
 

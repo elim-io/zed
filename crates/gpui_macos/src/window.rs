@@ -3,6 +3,7 @@ use crate::{
     TISGetInputSourceProperty,
     events::platform_input_from_native,
     frame_pace::{FramePace, Wake},
+    key_frame,
     kTISPropertyInputSourceIsASCIICapable, kTISPropertyInputSourceType, kTISTypeKeyboardInputMode,
     ns_string, renderer,
 };
@@ -543,7 +544,6 @@ struct MacWindowState {
     select_next_tab_callback: Option<Box<dyn FnMut()>>,
     select_previous_tab_callback: Option<Box<dyn FnMut()>>,
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
-    activated_least_once: bool,
     closed: Arc<AtomicBool>,
     accesskit_adapter: Option<accesskit_macos::SubclassingAdapter>,
     /// The adapter gave a client the tree (its initial tree was asked): from then on the window's focused element is
@@ -1003,7 +1003,6 @@ impl MacWindow {
                 select_next_tab_callback: None,
                 select_previous_tab_callback: None,
                 toggle_tab_bar_callback: None,
-                activated_least_once: false,
                 closed: Arc::new(AtomicBool::new(false)),
                 accesskit_adapter: None,
                 a11y_active: Arc::new(AtomicBool::new(false)),
@@ -2809,30 +2808,27 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
         events.raise();
     }
 
-    // When a window becomes active, trigger an immediate synchronous frame request to prevent
-    // tab flicker when switching between windows in native tabs mode.
-    //
-    // This is only done on subsequent activations (not the first) to ensure the initial focus
-    // path is properly established. Without this guard, the focus state would remain unset until
-    // the first mouse click, causing keybindings to be non-functional.
-    if selector == sel!(windowDidBecomeKey:) && is_active {
+    // When a window becomes key, its frame is drawn now, synchronously, so it is on the glass with the window rather
+    // than a display link's first tick later (and native tabs do not flicker). Upstream drew it only from a window's
+    // second activation on (`activated_least_once`, zed#39467: a frame drawn at the first focus left the focus path
+    // unset); in this fork the activation that follows always redraws when the window's active state changed
+    // (`Window::new`'s `on_active_status_change`), so the focus path is set by that frame, and a window shown key for
+    // the first time (a kept panel made hidden, its first show) draws at once as every later show does (Ensemble
+    // ADR-0214, enchime-apps euler-3). A window shown key at its open draws its first frame from `open_window` before
+    // gpui installs this callback, so nothing changes for it.
+    if key_frame::draws_now(selector == sel!(windowDidBecomeKey:), is_active) {
         let window_state = unsafe { get_window_state(this) };
         let mut lock = window_state.lock();
+        if let Some(mut callback) = lock.request_frame_callback.take() {
+            lock.renderer.set_presents_with_transaction(true);
+            lock.stop_display_link();
+            drop(lock);
+            callback(Default::default());
 
-        if lock.activated_least_once {
-            if let Some(mut callback) = lock.request_frame_callback.take() {
-                lock.renderer.set_presents_with_transaction(true);
-                lock.stop_display_link();
-                drop(lock);
-                callback(Default::default());
-
-                let mut lock = window_state.lock();
-                lock.request_frame_callback = Some(callback);
-                lock.renderer.set_presents_with_transaction(false);
-                lock.start_display_link();
-            }
-        } else {
-            lock.activated_least_once = true;
+            let mut lock = window_state.lock();
+            lock.request_frame_callback = Some(callback);
+            lock.renderer.set_presents_with_transaction(false);
+            lock.start_display_link();
         }
     }
 
