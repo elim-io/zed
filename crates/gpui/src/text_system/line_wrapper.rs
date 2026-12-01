@@ -71,8 +71,12 @@ impl LineWrapper {
                                 last_candidate_width = width;
                             }
                         } else {
-                            // CJK may not be space separated, e.g.: `Hello world你好世界`
-                            if c != ' ' && first_non_whitespace_ix.is_some() {
+                            // CJK may not be space separated, e.g.: `Hello world你好世界`; never before a closing
+                            // mark (UAX 14 CL, CP, EX, a closing QU): `world!”` stays whole
+                            if c != ' '
+                                && !Self::closes(c, prev_c)
+                                && first_non_whitespace_ix.is_some()
+                            {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
@@ -447,6 +451,14 @@ impl LineWrapper {
 
     /// Any character in this list should be treated as a word character,
     /// meaning it can be part of a word that should not be wrapped.
+    /// A mark no line starts with after `prev` (UAX 14's CL, CP, EX and a closing QU): `)` `]` `}` `!` `?` `”` `»`
+    /// `…`, and `"` right after a non-space (it closes); a line breaks before the word the mark ends instead
+    /// (enchime-apps Etude: `world!` then `”` alone on the next line).
+    fn closes(c: char, prev: char) -> bool {
+        matches!(c, ')' | ']' | '}' | '!' | '?' | '”' | '»' | '…' | '›')
+            || (c == '"' && prev != ' ' && prev != '\0')
+    }
+
     pub(crate) fn is_word_char(c: char) -> bool {
         // ASCII alphanumeric characters, for English, numbers: `Hello123`, etc.
         c.is_ascii_alphanumeric() ||
@@ -763,6 +775,14 @@ mod tests {
                 Boundary::new(18, 3),
                 Boundary::new(22, 3),
             ]
+        );
+
+        // a closing mark stays with its word: the line breaks before `bbb`, never before `!”`
+        assert_eq!(
+            wrapper
+                .wrap_line(&[LineFragment::text("aaa bbb!” cc")], px(72.))
+                .next(),
+            Some(Boundary::new(4, 0)),
         );
 
         // Test wrapping multiple text fragments
@@ -1099,6 +1119,16 @@ mod tests {
         // Runs res: Run0 { string: abcd, len: 4, ... }, Run1 { string: efgh, len:
         // 4, ... }, Run2 { string: …, len: 3, ... }
         perform_test("abcdefgh…", &[4, 4, 4], &[4, 4, 3]);
+    }
+
+    #[test]
+    fn a_closing_mark_never_starts_a_line() {
+        for (c, prev) in [('!', 'd'), ('?', 'd'), ('”', '!'), ('»', 'о'), (')', 'x'), ('"', '.'), ('…', 'd')] {
+            assert!(LineWrapper::closes(c, prev), "{c} after {prev}");
+        }
+        assert!(!LineWrapper::closes('"', ' '), "an opening quote");
+        assert!(!LineWrapper::closes('(', 'x'));
+        assert!(!LineWrapper::closes('“', ' '));
     }
 
     #[test]
