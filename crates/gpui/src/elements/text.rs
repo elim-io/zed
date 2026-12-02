@@ -802,8 +802,23 @@ impl TextLayout {
                     return Size::default();
                 };
 
-                // justified text (`text_justify`): each wrapped line spread to the width it was wrapped at
+                // words broken with a hyphen (`text_hyphens`): each line wrapped again with the system's patterns
                 let mut lines = lines;
+                if let (Some(lang), Some(w)) = (text_style.text_hyphens.as_ref(), wrap_width) {
+                    let ts = window.text_system().clone();
+                    for line in lines.iter_mut() {
+                        let Some(font_id) = line.layout.unwrapped_layout.runs.first().map(|r| r.font_id) else {
+                            continue;
+                        };
+                        let hyphen_width = ts
+                            .advance(font_id, font_size, '-')
+                            .map_or(Pixels::ZERO, |s| s.width);
+                        let text = line.text.clone();
+                        let hyphen = |before: usize| ts.hyphen_before(&text, before, lang);
+                        line.layout = Arc::new(line.layout.hyphenated(&text, w, hyphen_width, &hyphen));
+                    }
+                }
+                // justified text (`text_justify`): each wrapped line spread to the width it was wrapped at
                 if text_style.text_justify
                     && let Some(w) = wrap_width
                 {

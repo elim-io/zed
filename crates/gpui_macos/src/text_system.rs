@@ -100,6 +100,56 @@ impl Default for MacTextSystem {
     }
 }
 
+/// Core Foundation's hyphenation (`CFStringGetHyphenationLocationBeforeIndex`, the patterns macOS carries for its
+/// languages): the last hyphen place before `before` in `text` for `locale`, as UTF-8 indices.
+fn hyphen_before(text: &str, before: usize, locale: &str) -> Option<usize> {
+    use core_foundation::base::kCFAllocatorDefault;
+    use core_foundation_sys::locale::{CFLocaleCreate, CFLocaleRef};
+    use core_foundation_sys::string::{
+        CFStringGetHyphenationLocationBeforeIndex, CFStringIsHyphenationAvailableForLocale,
+    };
+    let before = before.min(text.len());
+    if !text.is_char_boundary(before) {
+        return None;
+    }
+    let utf16_before = text[..before].encode_utf16().count() as isize;
+    let s = CFString::new(text);
+    let id = CFString::new(locale);
+    // SAFETY: the locale made here is released below; the string and the range are this function's own
+    unsafe {
+        let loc: CFLocaleRef = CFLocaleCreate(kCFAllocatorDefault, id.as_concrete_TypeRef());
+        if loc.is_null() {
+            return None;
+        }
+        let found = if CFStringIsHyphenationAvailableForLocale(loc) == 0 {
+            -1
+        } else {
+            let mut ch: u32 = 0;
+            CFStringGetHyphenationLocationBeforeIndex(
+                s.as_concrete_TypeRef(),
+                utf16_before,
+                CFRange::init(0, s.char_len()),
+                0,
+                loc,
+                &mut ch,
+            )
+        };
+        core_foundation::base::CFRelease(loc as _);
+        if found <= 0 || found >= utf16_before {
+            return None;
+        }
+        // back to UTF-8
+        let mut units = 0isize;
+        for (i, c) in text.char_indices() {
+            if units == found {
+                return Some(i);
+            }
+            units += c.len_utf16() as isize;
+        }
+        None
+    }
+}
+
 impl PlatformTextSystem for MacTextSystem {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.0.write().add_fonts(fonts)
@@ -200,6 +250,10 @@ impl PlatformTextSystem for MacTextSystem {
 
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
         self.0.read().glyph_for_char(font_id, ch)
+    }
+
+    fn hyphen_before(&self, text: &str, before: usize, locale: &str) -> Option<usize> {
+        hyphen_before(text, before, locale)
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {

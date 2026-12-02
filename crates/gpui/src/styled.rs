@@ -134,6 +134,12 @@ pub trait Styled: Sized {
         self.text_align(TextAlign::Right)
     }
 
+    /// Break the element's words with a hyphen at a line's end, by the patterns of `language` ("en", "ru").
+    fn text_hyphens(mut self, language: impl Into<SharedString>) -> Self {
+        self.text_style().text_hyphens = Some(language.into());
+        self
+    }
+
     /// Set the text of the element justified: each wrapped line but a paragraph's last fills the width.
     fn text_justify(mut self) -> Self {
         self.text_style().text_justify = Some(true);

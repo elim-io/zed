@@ -838,6 +838,11 @@ pub trait PlatformTextSystem: Send + Sync {
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>>;
     /// Get the glyph ID for a character.
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId>;
+    /// The last place before `before` (a UTF-8 index of `text`) where a word of `text` may break with a hyphen in
+    /// `locale` (a language tag, "en", "ru"), as a UTF-8 index; none where the system has no hyphenation for it
+    fn hyphen_before(&self, _text: &str, _before: usize, _locale: &str) -> Option<usize> {
+        None
+    }
     /// Get raster bounds for a glyph.
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>>;
     /// Rasterize a glyph.

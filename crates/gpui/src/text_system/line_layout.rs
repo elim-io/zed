@@ -225,6 +225,11 @@ pub struct WrappedLineLayout {
 
     /// The room each wrapped line's spaces were given ([`Self::justified`]), by line; empty when not justified.
     pub spread: SmallVec<[Pixels; 1]>,
+
+    /// The wrap boundaries that break a word with a hyphen ([`Self::hyphenated`]), by boundary; empty when none,
+    /// and the hyphen's width.
+    pub hyphens: SmallVec<[bool; 1]>,
+    pub hyphen_width: Pixels,
 }
 
 /// A boundary at which a line was wrapped
@@ -296,6 +301,8 @@ impl WrappedLineLayout {
                 wrap_boundaries: self.wrap_boundaries.clone(),
                 wrap_width: self.wrap_width,
                 spread,
+                hyphens: self.hyphens.clone(),
+                hyphen_width: self.hyphen_width,
             };
         }
         let flat: Vec<(usize, usize)> = layout
@@ -337,7 +344,13 @@ impl WrappedLineLayout {
                 end -= 1;
             }
             let content_end = at(&layout, flat[end.min(hi)]).position.x;
-            let room = width - (content_end - start_x);
+            // a line ending in a hyphen keeps room for it
+            let hyphen = if self.hyphens.get(line).copied().unwrap_or(false) {
+                self.hyphen_width
+            } else {
+                Pixels::ZERO
+            };
+            let room = width - (content_end - start_x) - hyphen;
             let spaces = (lo + 1..end).filter(|&i| is_space(&layout, flat[i])).count();
             if spaces == 0 || room <= Pixels::ZERO {
                 spread.push(Pixels::ZERO);
@@ -359,6 +372,97 @@ impl WrappedLineLayout {
             wrap_boundaries: self.wrap_boundaries.clone(),
             wrap_width: self.wrap_width,
             spread,
+            hyphens: self.hyphens.clone(),
+            hyphen_width: self.hyphen_width,
+        }
+    }
+
+    /// This layout wrapped again at `width` with words broken by a hyphen (`hyphen_width` wide) where a word would go
+    /// down whole: `hyphen(before)` gives the last place a word may break before a UTF-8 index (the system's patterns
+    /// for the text's language). A break leaves at least two letters on each side.
+    pub fn hyphenated(
+        &self,
+        text: &str,
+        width: Pixels,
+        hyphen_width: Pixels,
+        hyphen: &dyn Fn(usize) -> Option<usize>,
+    ) -> Self {
+        let l = &*self.unwrapped_layout;
+        let glyphs: Vec<(WrapBoundary, char, Pixels, usize)> = l
+            .runs
+            .iter()
+            .enumerate()
+            .flat_map(|(run_ix, run)| {
+                run.glyphs.iter().enumerate().map(move |(glyph_ix, g)| {
+                    let ch = text[g.index..].chars().next().unwrap_or(' ');
+                    (WrapBoundary { run_ix, glyph_ix }, ch, g.position.x, g.index)
+                })
+            })
+            .collect();
+        let by_index = |ix: usize| glyphs.binary_search_by(|g| g.3.cmp(&ix)).ok();
+        // gpui's own wrap (`LineLayout::compute_wrap_boundaries`), with one step more where a line overflows inside a
+        // word: the word broken at its last hyphen place that still fits
+        let mut boundaries: SmallVec<[WrapBoundary; 1]> = SmallVec::new();
+        let mut hyphens: SmallVec<[bool; 1]> = SmallVec::new();
+        let mut first_non_whitespace_ix = None;
+        let mut last_candidate: Option<(usize, Pixels)> = None;
+        let mut last_boundary = 0usize;
+        let mut last_boundary_x = px(0.);
+        let mut prev_ch = '\0';
+        for k in 0..glyphs.len() {
+            let (_, ch, x, _) = glyphs[k];
+            if ch == '\n' {
+                continue;
+            }
+            if LineWrapper::is_word_char(ch) {
+                if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
+                    last_candidate = Some((k, x));
+                }
+            } else if ch != ' ' && !LineWrapper::closes(ch, prev_ch) && first_non_whitespace_ix.is_some() {
+                last_candidate = Some((k, x));
+            }
+            if ch != ' ' && first_non_whitespace_ix.is_none() {
+                first_non_whitespace_ix = Some(k);
+            }
+            let next_x = glyphs.get(k + 1).map_or(l.width, |g| g.2);
+            if next_x - last_boundary_x > width && k > last_boundary {
+                let word_start = last_candidate.map_or(glyphs[last_boundary].3, |(c, _)| glyphs[c].3);
+                let mut cut = None;
+                if ch.is_alphabetic() {
+                    let mut before = glyphs[k].3;
+                    while let Some(h) = hyphen(before) {
+                        if h <= word_start {
+                            break;
+                        }
+                        let Some(g) = by_index(h) else { break };
+                        let left = text[word_start..h].chars().filter(|c| c.is_alphabetic()).count();
+                        let right = text[h..].chars().take_while(|c| c.is_alphabetic()).count();
+                        if left >= 2 && right >= 2 && glyphs[g].2 - last_boundary_x + hyphen_width <= width {
+                            cut = Some(g);
+                            break;
+                        }
+                        before = h;
+                    }
+                }
+                let (b, hy) = match (cut, last_candidate.take()) {
+                    (Some(g), _) => (g, true),
+                    (None, Some((c, _))) => (c, false),
+                    (None, None) => (k, false),
+                };
+                last_boundary = b;
+                last_boundary_x = glyphs[b].2;
+                boundaries.push(glyphs[b].0);
+                hyphens.push(hy);
+            }
+            prev_ch = ch;
+        }
+        Self {
+            unwrapped_layout: self.unwrapped_layout.clone(),
+            wrap_boundaries: boundaries,
+            wrap_width: self.wrap_width,
+            spread: SmallVec::new(),
+            hyphens,
+            hyphen_width,
         }
     }
 
@@ -671,6 +775,8 @@ impl LineLayoutCache {
                 wrap_boundaries,
                 wrap_width,
                 spread: SmallVec::new(),
+                hyphens: SmallVec::new(),
+                hyphen_width: Pixels::ZERO,
             });
             let key = Arc::new(CacheKey {
                 text,
@@ -1075,6 +1181,49 @@ impl AsCacheKeyRef for CacheKeyRef<'_> {
 
 #[cfg(test)]
 mod tests {
+    /// enchime-apps ELIM-1090: with no hyphen place the wrap is gpui's own; with one ("wond-erful") the word breaks
+    /// there when the part and its hyphen fit, and the line says so.
+    #[test]
+    fn a_word_breaks_at_a_hyphen_place_that_fits() {
+        use crate::{FontId, GlyphId, point, px};
+        let text = "ab wonderful";
+        let layout = Arc::new(LineLayout {
+            font_size: px(16.),
+            width: px(10. * text.len() as f32),
+            ascent: px(12.),
+            descent: px(4.),
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs: (0..text.len())
+                    .map(|i| ShapedGlyph {
+                        id: GlyphId(0),
+                        position: point(px(10. * i as f32), px(0.)),
+                        index: i,
+                        is_emoji: false,
+                    })
+                    .collect(),
+            }],
+            len: text.len(),
+        });
+        let gpui = layout.compute_wrap_boundaries(text, px(80.), None);
+        let line = WrappedLineLayout {
+            unwrapped_layout: layout,
+            wrap_boundaries: gpui.clone(),
+            wrap_width: Some(px(80.)),
+            ..Default::default()
+        };
+        let none = line.hyphenated(text, px(80.), px(10.), &|_| None);
+        assert_eq!(none.wrap_boundaries, gpui);
+        assert!(none.hyphens.iter().all(|h| !h));
+        let cut = line.hyphenated(text, px(80.), px(10.), &|before| (before > 7).then_some(7));
+        assert_eq!(cut.wrap_boundaries.as_slice(), &[WrapBoundary { run_ix: 0, glyph_ix: 7 }]);
+        assert_eq!(cut.hyphens.as_slice(), &[true]);
+        // the part and its hyphen do not fit at 70: the word goes down whole
+        let whole = line.hyphenated(text, px(70.), px(10.), &|before| (before > 7).then_some(7));
+        assert_eq!(whole.wrap_boundaries[0], WrapBoundary { run_ix: 0, glyph_ix: 3 });
+        assert!(!whole.hyphens[0]);
+    }
+
     /// enchime-apps ELIM-1090: "aa bb cc dd" wrapped after "aa bb " at 80 px (a glyph 10 px each): the first line's
     /// one inner space takes the 30 px left, so its "bb" ends at the right edge; a point and an index map through the
     /// spread line, and the last line stays as it was.
@@ -1108,6 +1257,8 @@ mod tests {
             }]),
             wrap_width: Some(px(80.)),
             spread: SmallVec::new(),
+            hyphens: SmallVec::new(),
+            hyphen_width: px(0.),
         }
         .justified(text, px(80.));
         let x = |i: usize| line.unwrapped_layout.runs[0].glyphs[i].position.x;

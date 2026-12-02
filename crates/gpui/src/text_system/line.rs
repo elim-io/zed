@@ -270,6 +270,56 @@ impl WrappedLine {
         self.layout.len()
     }
 
+    /// A hyphen at the end of each line that breaks a word ([`WrappedLineLayout::hyphenated`]), in the font and
+    /// the colour of the letter before it.
+    fn paint_hyphens(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        let layout = &self.layout.unwrapped_layout;
+        for (line, b) in self.wrap_boundaries.iter().enumerate() {
+            if !self.layout.hyphens.get(line).copied().unwrap_or(false) {
+                continue;
+            }
+            let glyph = &layout.runs[b.run_ix].glyphs[b.glyph_ix];
+            let Some(at) = self.layout.position_for_index(glyph.index, line_height) else {
+                continue;
+            };
+            // the letter before: its run's font
+            let font_id = if b.glyph_ix > 0 {
+                layout.runs[b.run_ix].font_id
+            } else if b.run_ix > 0 {
+                layout.runs[b.run_ix - 1].font_id
+            } else {
+                layout.runs[b.run_ix].font_id
+            };
+            let Some(hyphen) = cx.text_system().glyph_for_char(font_id, '-') else {
+                continue;
+            };
+            let mut end = 0usize;
+            let mut color = black();
+            for r in &self.decoration_runs {
+                end += r.len as usize;
+                color = r.color;
+                if glyph.index <= end {
+                    break;
+                }
+            }
+            let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
+            window.paint_glyph(
+                origin + at + point(px(0.), padding_top + layout.ascent),
+                font_id,
+                hyphen,
+                layout.font_size,
+                color,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Paint this line of text to the window.
     pub fn paint(
         &self,
@@ -296,6 +346,7 @@ impl WrappedLine {
             window,
             cx,
         )?;
+        self.paint_hyphens(origin, line_height, window, cx)?;
 
         Ok(())
     }
