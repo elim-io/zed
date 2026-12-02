@@ -5,6 +5,7 @@ use core_foundation::{
     array::{CFArray, CFArrayRef},
     attributed_string::CFMutableAttributedString,
     base::{CFRange, CFType, TCFType},
+    dictionary::CFDictionary,
     number::CFNumber,
     string::CFString,
 };
@@ -31,7 +32,6 @@ use font_kit::{
     hinting::HintingOptions,
     metrics::Metrics,
     properties::{Style as FontkitStyle, Weight as FontkitWeight},
-    source::SystemSource,
     sources::mem::MemSource,
 };
 use gpui::{
@@ -69,7 +69,6 @@ struct FontKey {
 
 struct MacTextSystemState {
     memory_source: MemSource,
-    system_source: SystemSource,
     fonts: Vec<FontKitFont>,
     font_selections: HashMap<Font, FontId>,
     font_ids_by_postscript_name: HashMap<String, FontId>,
@@ -85,7 +84,6 @@ impl MacTextSystem {
     pub fn new() -> Self {
         Self(RwLock::new(MacTextSystemState {
             memory_source: MemSource::empty(),
-            system_source: SystemSource::new(),
             fonts: Vec::new(),
             font_selections: HashMap::default(),
             font_ids_by_postscript_name: HashMap::default(),
@@ -295,11 +293,11 @@ impl MacTextSystemState {
         let name = gpui::font_name_with_fallbacks(name, ".AppleSystemUIFont");
 
         let mut font_ids = SmallVec::new();
-        let family = self
-            .memory_source
-            .select_family_by_name(name)
-            .or_else(|_| self.system_source.select_family_by_name(name))?;
-        for font in family.fonts() {
+        let fonts = match self.memory_source.select_family_by_name(name) {
+            Ok(family) => family.fonts().to_vec(),
+            Err(_) => system_family(name).ok_or_else(|| anyhow!("no font family {name}"))?,
+        };
+        for font in &fonts {
             let mut font = font.load()?;
 
             apply_features_and_fallbacks(&mut font, features, fallbacks)?;
@@ -808,6 +806,24 @@ mod tests {
     use crate::MacTextSystem;
     use gpui::{FontRun, GlyphId, PlatformTextSystem, font, px};
 
+    /// A system family loads its faces as font-kit's lookup did, the descriptors held under the Create rule; a family
+    /// the system has not is none (ELIM-1092).
+    #[test]
+    fn a_system_family_loads_its_faces() {
+        let faces = super::system_family("Helvetica").expect("Helvetica");
+        assert!(faces.len() >= 4, "Helvetica's faces: {}", faces.len());
+        assert!(super::system_family("No Such Family 1092").is_none());
+        let fonts = MacTextSystem::new();
+        let regular = fonts.font_id(&font("Helvetica")).unwrap();
+        let bold = fonts
+            .font_id(&gpui::Font {
+                weight: gpui::FontWeight::BOLD,
+                ..font("Helvetica")
+            })
+            .unwrap();
+        assert_ne!(regular, bold);
+    }
+
     #[test]
     fn test_layout_line_bom_char() {
         let fonts = MacTextSystem::new();
@@ -940,4 +956,39 @@ mod tests {
         assert_eq!(layout.len, 0);
         assert!(layout.runs.is_empty());
     }
+}
+
+/// The system's fonts of the family `name`, as font-kit's `SystemSource::select_family_by_name` finds them, with the
+/// matching descriptors held under the Create rule: core-text 21.0.0's `CTFontCollection::get_descriptors` wraps
+/// `CTFontCollectionCreateMatchingFontDescriptors`' array under the Get rule, so one array leaked each time a family
+/// was first loaded (272 B on a Settings page with a key cap; `all_font_names` works round the same bug; Ensemble
+/// ADR-0149 R-03, enchime-apps ELIM-1092). `None`: the system has no such family.
+fn system_family(name: &str) -> Option<Vec<Handle>> {
+    unsafe extern "C" {
+        fn CTFontCollectionCreateMatchingFontDescriptors(
+            collection: CTFontCollectionRef,
+        ) -> CFArrayRef;
+    }
+    let attributes: CFDictionary<CFString, CFType> = CFDictionary::from_CFType_pairs(&[(
+        CFString::new("NSFontFamilyAttribute"),
+        CFString::new(name).as_CFType(),
+    )]);
+    let descriptor = core_text::font_descriptor::new_from_attributes(&attributes);
+    let collection =
+        core_text::font_collection::new_from_descriptors(&CFArray::from_CFTypes(&[descriptor]));
+    let descriptors: CFArray<CTFontDescriptor> = unsafe {
+        let array = CTFontCollectionCreateMatchingFontDescriptors(collection.as_concrete_TypeRef());
+        if array.is_null() {
+            return None;
+        }
+        CFArray::wrap_under_create_rule(array)
+    };
+    let fonts: Vec<Handle> = descriptors
+        .iter()
+        .map(|d| {
+            let native = core_text::font::new_from_descriptor(&d, 16.);
+            Handle::from_native(&unsafe { FontKitFont::from_core_text_font_no_path(native) })
+        })
+        .collect();
+    (!fonts.is_empty()).then_some(fonts)
 }
