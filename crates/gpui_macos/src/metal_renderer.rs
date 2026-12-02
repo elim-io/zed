@@ -132,6 +132,9 @@ pub(crate) struct MetalRenderer {
     core_video_texture_cache: core_video::metal_texture_cache::CVMetalTextureCache,
     path_intermediate_texture: Option<metal::Texture>,
     path_intermediate_msaa_texture: Option<metal::Texture>,
+    /// The size the path textures are made at, once a frame draws a path: a window that never draws one never holds
+    /// a texture the size of its drawable (31 MB for a window filling a 3456 x 2234 display).
+    path_intermediate_size: Size<DevicePixels>,
     path_sample_count: u32,
     /// Offscreen render target reused across `render_scene` calls when
     /// rendering headlessly without reading pixels back.
@@ -354,6 +357,7 @@ impl MetalRenderer {
             core_video_texture_cache,
             path_intermediate_texture: None,
             path_intermediate_msaa_texture: None,
+            path_intermediate_size: Size::default(),
             path_sample_count: PATH_SAMPLE_COUNT,
             #[cfg(any(test, feature = "test-support"))]
             headless_render_target: None,
@@ -398,13 +402,26 @@ impl MetalRenderer {
         self.update_path_intermediate_textures(size);
     }
 
+    /// The drawable's new size: the path textures go, and are made again at this size by the next frame that draws
+    /// a path ([`Self::ensure_path_intermediate_textures`]).
     fn update_path_intermediate_textures(&mut self, size: Size<DevicePixels>) {
+        if self.path_intermediate_size != size {
+            self.path_intermediate_texture = None;
+            self.path_intermediate_msaa_texture = None;
+        }
+        self.path_intermediate_size = size;
+    }
+
+    /// The path textures at the drawable's size, made now if this frame draws a path and none stand.
+    fn ensure_path_intermediate_textures(&mut self, scene: &Scene) {
+        if scene.paths.is_empty() || self.path_intermediate_texture.is_some() {
+            return;
+        }
+        let size = self.path_intermediate_size;
         // We are uncertain when this happens, but sometimes size can be 0 here. Most likely before
         // the layout pass on window creation. Zero-sized texture creation causes SIGABRT.
         // https://github.com/zed-industries/zed/issues/36229
         if size.width.0 <= 0 || size.height.0 <= 0 {
-            self.path_intermediate_texture = None;
-            self.path_intermediate_msaa_texture = None;
             return;
         }
 
@@ -840,6 +857,7 @@ impl MetalRenderer {
         texture: &metal::TextureRef,
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
+        self.ensure_path_intermediate_textures(scene);
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue.new_command_buffer();
         let alpha = if self.opaque { 1. } else { 0. };
@@ -1806,3 +1824,34 @@ impl gpui::PlatformHeadlessRenderer for MetalHeadlessRenderer {
     }
 }
 
+
+#[cfg(test)]
+mod path_texture_tests {
+    use super::*;
+    use gpui::{Path, Scene, point, px};
+
+    /// A frame with no path makes no path texture (a window holds none it does not draw: elim-io/enchime-apps
+    /// ELIM-1091, Ergate's windows); the first frame with a path makes it at the frame's size.
+    #[test]
+    fn a_path_texture_is_made_by_the_first_frame_that_draws_a_path() {
+        let pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
+        let mut r = MetalRenderer::new_headless(pool);
+        let size = Size {
+            width: DevicePixels(400),
+            height: DevicePixels(300),
+        };
+        let empty = Scene::default();
+        r.render_scene(&empty, size).expect("an empty frame");
+        assert!(r.path_intermediate_texture.is_none());
+
+        let mut scene = Scene::default();
+        let mut path = Path::new(point(px(10.), px(10.)));
+        path.line_to(point(px(100.), px(10.)));
+        path.line_to(point(px(10.), px(100.)));
+        scene.paths.push(path.scale(1.));
+        scene.finish();
+        r.render_scene(&scene, size).expect("a frame with a path");
+        let t = r.path_intermediate_texture.as_ref().expect("made");
+        assert_eq!((t.width(), t.height()), (400, 300));
+    }
+}
