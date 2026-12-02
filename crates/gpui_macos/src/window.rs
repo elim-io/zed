@@ -1557,7 +1557,13 @@ impl PlatformWindow for MacWindow {
     }
 
     fn is_active(&self) -> bool {
-        unsafe { self.0.lock().native_window.isKeyWindow() == YES }
+        // a window made key while its app still activates answers YES to isKeyWindow before the app is active: it is
+        // not active to a person until the app is (enchime-apps ELIM-1485: a new window drew active, inactive, active)
+        unsafe {
+            let app = NSApplication::sharedApplication(nil);
+            let app_active: BOOL = msg_send![app, isActive];
+            self.0.lock().native_window.isKeyWindow() == YES && app_active == YES
+        }
     }
 
     // is_hovered is unused on macOS. See Window::is_window_hovered.
