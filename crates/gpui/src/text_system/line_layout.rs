@@ -229,6 +229,7 @@ pub struct WrappedLineLayout {
     /// The wrap boundaries that break a word with a hyphen ([`Self::hyphenated`]), by boundary; empty when none,
     /// and the hyphen's width.
     pub hyphens: SmallVec<[bool; 1]>,
+    /// The width of the hyphen drawn at a hyphenated line's end.
     pub hyphen_width: Pixels,
 }
 
