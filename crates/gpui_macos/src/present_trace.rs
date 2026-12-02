@@ -23,13 +23,20 @@ fn log() -> Option<&'static Mutex<File>> {
     static LOG: OnceLock<Option<Mutex<File>>> = OnceLock::new();
     LOG.get_or_init(|| {
         let path = std::env::var_os("GPUI_PRESENT_LOG")?;
-        std::fs::OpenOptions::new().create(true).append(true).open(path).ok().map(Mutex::new)
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+            .map(Mutex::new)
     })
     .as_ref()
 }
 
 fn unix_ms() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1000.)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0., |d| d.as_secs_f64() * 1000.)
 }
 
 pub(crate) fn watch(drawable: &metal::MetalDrawableRef, waited: Duration, transaction: bool) {
@@ -50,7 +57,10 @@ pub(crate) fn watch(drawable: &metal::MetalDrawableRef, waited: Duration, transa
         if let Some(log) = log()
             && let Ok(mut file) = log.lock()
         {
-            file.write_all(format!("{at:.3} {waited:.3} {asked:.3} p{}\n", transaction as u8).as_bytes()).ok();
+            file.write_all(
+                format!("{at:.3} {waited:.3} {asked:.3} p{}\n", transaction as u8).as_bytes(),
+            )
+            .ok();
         }
     });
     let block = block.copy();
@@ -63,7 +73,8 @@ pub(crate) fn mark(what: &str, words: &str) {
     if let Some(log) = log()
         && let Ok(mut file) = log.lock()
     {
-        file.write_all(format!("#{what} {:.3} {words}\n", unix_ms()).as_bytes()).ok();
+        file.write_all(format!("#{what} {:.3} {words}\n", unix_ms()).as_bytes())
+            .ok();
     }
 }
 
@@ -74,9 +85,15 @@ pub(crate) fn event(native_event: cocoa::base::id) {
     }
     // SAFETY: an NSEvent the view was handed; both are plain getters.
     let (kind, made): (u64, f64) = unsafe {
-        (msg_send![native_event, type], msg_send![native_event, timestamp])
+        (
+            msg_send![native_event, type],
+            msg_send![native_event, timestamp],
+        )
     };
     // SAFETY: a QuartzCore function with no argument.
     let now = unsafe { CACurrentMediaTime() };
-    mark("e", &format!("{kind} {:.3}", unix_ms() - (now - made) * 1000.));
+    mark(
+        "e",
+        &format!("{kind} {:.3}", unix_ms() - (now - made) * 1000.),
+    );
 }

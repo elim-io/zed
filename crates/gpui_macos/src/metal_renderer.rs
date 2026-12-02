@@ -1824,7 +1824,6 @@ impl gpui::PlatformHeadlessRenderer for MetalHeadlessRenderer {
     }
 }
 
-
 #[cfg(test)]
 mod path_texture_tests {
     use super::*;

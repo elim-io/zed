@@ -3,9 +3,8 @@ use crate::{
     TISGetInputSourceProperty,
     events::platform_input_from_native,
     frame_pace::{FramePace, Wake},
-    key_frame,
     kTISPropertyInputSourceIsASCIICapable, kTISPropertyInputSourceType, kTISTypeKeyboardInputMode,
-    ns_string, renderer,
+    key_frame, ns_string, renderer,
 };
 #[cfg(any(test, feature = "test-support"))]
 use anyhow::Result;
@@ -1536,13 +1535,21 @@ impl PlatformWindow for MacWindow {
     fn activate(&self) {
         let lock = self.0.lock();
         let window = lock.native_window;
+        let view = lock.native_view.as_ptr();
         let closed = lock.closed.clone();
         let executor = lock.foreground_executor.clone();
         executor
             .spawn(async move {
                 if !closed.load(Ordering::Acquire) {
                     unsafe {
+                        let was_visible: BOOL = msg_send![window, isVisible];
                         let _: () = msg_send![window, makeKeyAndOrderFront: nil];
+                        // A window ordered in draws its frame now: its link starts only when AppKit says it is
+                        // visible (the occlusion change), some 60 ms later, and the window showed its old
+                        // surface or nothing until then (Euler's sheet by its hotkey, enchime-apps ELIM-1495).
+                        if was_visible == NO {
+                            draw_now(view as *mut c_void);
+                        }
                     }
                 }
             })
@@ -2940,6 +2947,21 @@ extern "C" fn display_layer(this: &Object, _: Sel, _: id) {
         lock.request_frame_callback = Some(callback);
         lock.renderer.set_presents_with_transaction(false);
         lock.start_display_link();
+    }
+}
+
+/// One frame drawn and presented now, every view rendered again, outside the link (a window just ordered in).
+fn draw_now(view: *mut c_void) {
+    let view = view as id;
+    let window_state = unsafe { get_window_state(&*view) };
+    let mut lock = window_state.lock();
+    if let Some(mut callback) = lock.request_frame_callback.take() {
+        drop(lock);
+        callback(RequestFrameOptions {
+            require_presentation: true,
+            force_render: true,
+        });
+        window_state.lock().request_frame_callback = Some(callback);
     }
 }
 

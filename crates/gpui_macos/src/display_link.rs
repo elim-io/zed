@@ -89,7 +89,10 @@ impl DisplayLink {
             .ok_or_else(|| anyhow::anyhow!("no display link"))?;
         // SAFETY: the link is the window's own, alive while `self` is.
         let code = unsafe { sys::CVDisplayLinkSetCurrentCGDisplay(link, display_id) };
-        anyhow::ensure!(code == 0, "could not move the display link to display {display_id}, code: {code}");
+        anyhow::ensure!(
+            code == 0,
+            "could not move the display link to display {display_id}, code: {code}"
+        );
         Ok(())
     }
 
