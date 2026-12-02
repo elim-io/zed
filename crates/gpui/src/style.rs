@@ -426,9 +426,6 @@ pub enum TextAlign {
 
     /// Align the text to the right of the element
     Right,
-
-    /// Both edges: each wrapped line but a paragraph's last spreads its spaces to the element's width
-    Justify,
 }
 
 /// The properties that can be used to style text in GPUI
@@ -477,6 +474,10 @@ pub struct TextStyle {
     /// How the text should be aligned within the element
     pub text_align: TextAlign,
 
+    /// Both edges straight: each wrapped line but a paragraph's last spreads its spaces to the wrap width (a field
+    /// beside `text_align`, so a match on `TextAlign` elsewhere stays whole)
+    pub text_justify: bool,
+
     /// The number of lines to display before truncating the text
     pub line_clamp: Option<usize>,
 }
@@ -499,6 +500,7 @@ impl Default for TextStyle {
             white_space: WhiteSpace::Normal,
             text_overflow: None,
             text_align: TextAlign::default(),
+            text_justify: false,
             line_clamp: None,
         }
     }

@@ -802,9 +802,9 @@ impl TextLayout {
                     return Size::default();
                 };
 
-                // justified text (TextAlign::Justify): each wrapped line spread to the width it was wrapped at
+                // justified text (`text_justify`): each wrapped line spread to the width it was wrapped at
                 let mut lines = lines;
-                if text_style.text_align == crate::TextAlign::Justify
+                if text_style.text_justify
                     && let Some(w) = wrap_width
                 {
                     for line in lines.iter_mut() {
