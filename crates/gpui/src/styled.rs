@@ -134,6 +134,11 @@ pub trait Styled: Sized {
         self.text_align(TextAlign::Right)
     }
 
+    /// Set the text alignment of the element to justified: each wrapped line but the last fills the width.
+    fn text_justify(self) -> Self {
+        self.text_align(TextAlign::Justify)
+    }
+
     /// Sets the truncate to prevent text from wrapping and truncate overflowing text with an ellipsis (…) if needed.
     /// [Docs](https://tailwindcss.com/docs/text-overflow#truncate)
     fn truncate(mut self) -> Self {

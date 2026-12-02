@@ -426,6 +426,9 @@ pub enum TextAlign {
 
     /// Align the text to the right of the element
     Right,
+
+    /// Both edges: each wrapped line but a paragraph's last spreads its spaces to the element's width
+    Justify,
 }
 
 /// The properties that can be used to style text in GPUI

@@ -802,6 +802,17 @@ impl TextLayout {
                     return Size::default();
                 };
 
+                // justified text (TextAlign::Justify): each wrapped line spread to the width it was wrapped at
+                let mut lines = lines;
+                if text_style.text_align == crate::TextAlign::Justify
+                    && let Some(w) = wrap_width
+                {
+                    for line in lines.iter_mut() {
+                        if !line.layout.wrap_boundaries.is_empty() {
+                            line.layout = Arc::new(line.layout.justified(&line.text, w));
+                        }
+                    }
+                }
                 let mut size: Size<Pixels> = Size::default();
                 for line in &lines {
                     let line_size = line.size(line_height);
