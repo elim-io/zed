@@ -1046,3 +1046,19 @@ fn system_family(name: &str) -> Option<Vec<Handle>> {
         .collect();
     (!fonts.is_empty()).then_some(fonts)
 }
+
+#[cfg(test)]
+mod hyphen_tests {
+    /// enchime-apps ELIM-1090: macOS's patterns give a place inside an English and a Russian word, none for a word
+    /// too short, and the place is a UTF-8 index of the text.
+    #[test]
+    fn the_system_hyphenates_english_and_russian() {
+        let en = "an extraordinary";
+        let h = super::hyphen_before(en, en.len(), "en").expect("a place in extraordinary");
+        assert!(h > 3 && h < en.len(), "{h}");
+        let ru = "необыкновенный";
+        let h = super::hyphen_before(ru, ru.len(), "ru").expect("a place in необыкновенный");
+        assert!(ru.is_char_boundary(h) && h > 0 && h < ru.len(), "{h}");
+        assert_eq!(super::hyphen_before("an", 2, "en"), None);
+    }
+}
